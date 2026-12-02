@@ -27,6 +27,9 @@ public sealed class CliHost
     public Func<string, ITask> Tasks { get; init; } = Autostart.Create;
     public string ProgramDir { get; init; } = AppContext.BaseDirectory;
     public Func<DateTime>? Now { get; init; }
+    /// <summary>A scheduled sync's settling (1.5.0): its Settling, Window and Delay are used; the wakes come from
+    /// <see cref="Sync.SettleSource"/>, else the machine's, when it gives none.</summary>
+    public SettleOptions? Settle { get; init; }
 }
 
 /// <summary>org-directory: org charts and emergency contact sheets from the Microsoft 365 directory. The same commands,
@@ -140,15 +143,22 @@ public static class Cli
         Report report;
         try
         {
-            report = Sync.Run(config, host.Graph(config, args.Scheduled ? false : null), args.DryRun, args.Hook, log,
-                host.ReadPeopleFirst, host.HookRunner, now: host.Now, notify: host.Notify);
+            var graph = host.Graph(config, args.Scheduled ? false : null);
+            // A scheduled sync just after a wake or logon (1.5.0): a transient failure (the sign-in, the network, Edge,
+            // a file lock) is retried quietly, after 15 s then every 30 s, and notified only if it outlasts settle_minutes.
+            var settle = args.Scheduled
+                ? new SettleOptions { What = "sync", Settling = host.Settle?.Settling ?? Sync.SettleSource, Window = host.Settle?.Window, Delay = host.Settle?.Delay }
+                : null;
+            Report Once() => Sync.Run(config, graph, args.DryRun, args.Hook, log, host.ReadPeopleFirst, host.HookRunner, now: host.Now,
+                notify: host.Notify, settle: settle);
+            report = settle is null ? Once() : Settle.Run(Once, log, settle);
         }
         catch (Exception error)
         {
-            log($"sync failed: {Py.Head(error.Message, 300)}");
+            log($"sync failed: {Py.Head(error.Message, 300)}{Sync.Origin(error)}{Settle.Note(error)}");
             if (args.Scheduled)
                 host.Notify(error is M365Graph.SignInNeededException ? "org-directory needs a sign-in" : "org-directory sync failed",
-                    [Py.Head(error.Message, 300)]);
+                    [Py.Head(error.Message, 300) + Settle.Note(error)]);
             throw;
         }
         log(report.Summary());

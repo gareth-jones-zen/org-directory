@@ -133,23 +133,31 @@ public static class Sync
     }
 
     /// <summary>numbers(): People First's numbers, the sheets' line about them, and what to keep in the state file.</summary>
+    /// <para><b>With <paramref name="settle"/></b> (a scheduled sync, 1.5.0), a read that fails for a reason that
+    /// passes by itself just after a wake or logon is retried quietly first (Settle.Run), so the "isn't being read"
+    /// notice comes only from a failure that lasts past the window.</para>
     public static (JsonObject Found, string Line, JsonObject? Kept) Numbers(Config config, JsonObject state, Report report,
-        Action<string> log, PeopleFirstReader? read, Func<DateTime> now)
+        Action<string> log, PeopleFirstReader? read, Func<DateTime> now, SettleOptions? settle = null)
     {
         if (!config.PeopleFirst.Enabled)
             return ([], "People First isn't used.", null);
         var kept = state["people_first"];
         try
         {
-            var found = (read ?? PeopleFirst.Fetch)(config.PeopleFirst, log);
+            JsonObject Fetch() => (read ?? PeopleFirst.Fetch)(config.PeopleFirst, log);
+            var found = settle is null ? Fetch() : Settle.Run(Fetch, log, new SettleOptions
+            {
+                What = "People First read", Settling = settle.Settling, Window = settle.Window, FirstRetry = settle.FirstRetry,
+                RetryEvery = settle.RetryEvery, Classify = settle.Classify, Delay = settle.Delay,
+            });
             var at = now();
             return (found, $"People First read {Py.Stamp(at)}.",
                 new JsonObject { ["read"] = Py.IsoSeconds(at), ["numbers"] = found.DeepClone() });
         }
         catch (Exception error)
         {
-            report.PeopleFirstFailed = error.Message;
-            log($"people first: {error.Message}");
+            report.PeopleFirstFailed = error.Message + Settle.Note(error);
+            log($"people first: {error.Message}{Settle.Note(error)}");
             if (kept is not JsonObject { Count: > 0 } last)
             {
                 report.PeopleFirstStale = true;
@@ -163,7 +171,7 @@ public static class Sync
 
     /// <summary>sync(): one sync, without the lock (Run takes it).</summary>
     public static Report Once(Config config, IGraph graph, bool dryRun = false, DateOnly? today = null, Action<string>? log = null,
-        PeopleFirstReader? readPeopleFirst = null, Func<DateTime>? now = null)
+        PeopleFirstReader? readPeopleFirst = null, Func<DateTime>? now = null, SettleOptions? settle = null)
     {
         now ??= () => DateTime.Now;
         log ??= _ => { };
@@ -234,7 +242,7 @@ public static class Sync
         var kept = state["people_first"]?.DeepClone();
         if (config.Contacts is not null)
         {
-            var (numbers, line, keep) = Numbers(config, state, report, log, readPeopleFirst, now);
+            var (numbers, line, keep) = Numbers(config, state, report, log, readPeopleFirst, now, settle);
             kept = keep?.DeepClone();
             var stamp = $"Directory read {Py.Stamp(now())}. {line}";
             report.Contacts = Contacts.Write(config.Contacts, after, numbers, stamp, dryRun, log);
@@ -376,12 +384,26 @@ public static class Sync
         }
     }
 
+    /// <summary>Where a scheduled sync learns of the last wake or logon: the machine's when null. Tests set their own,
+    /// so nothing depends on when the test machine woke.</summary>
+    public static Settling? SettleSource { get; set; }
+
+    /// <summary>The words FailureText adds to a failure's log line: " (in OrgDirectory.Sync.Once)" for an access denied
+    /// or sharing error that names no file; "" otherwise.</summary>
+    internal static string Origin(Exception error)
+    {
+        var plain = $"{error.GetType().Name}: {error.Message}";
+        var line = FailureText.Line(error);
+        return line.Length > plain.Length && line.StartsWith(plain, StringComparison.Ordinal) ? line[plain.Length..] : "";
+    }
+
     /// <summary>run(): the sync under the run lock (TimeoutException if another doesn't finish within ten minutes),
     /// then, if wanted, not a dry run and something was written: [review]'s item, [git]'s commit, and the hook if
     /// after_run is set.</summary>
     public static Report Run(Config config, IGraph graph, bool dryRun = false, bool hook = false, Action<string>? log = null,
         PeopleFirstReader? readPeopleFirst = null, Func<IReadOnlyList<string>, string, string, TimeSpan, Completed>? runner = null,
-        DateOnly? today = null, Func<DateTime>? now = null, Action<string, IReadOnlyList<string>>? notify = null)
+        DateOnly? today = null, Func<DateTime>? now = null, Action<string, IReadOnlyList<string>>? notify = null,
+        SettleOptions? settle = null)
     {
         log ??= _ => { };
         Report report;
@@ -389,7 +411,7 @@ public static class Sync
         {
             if (!held.Acquire(LockTimeoutSeconds))
                 throw new TimeoutException($"Another sync for {config.Path} didn't finish within {LockTimeoutSeconds / 60:0} minutes.");
-            report = Once(config, graph, dryRun, today, log, readPeopleFirst, now);
+            report = Once(config, graph, dryRun, today, log, readPeopleFirst, now, settle);
         }
         if (hook && !dryRun && report.Written.Count > 0)
         {

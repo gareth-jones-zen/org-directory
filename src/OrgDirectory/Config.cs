@@ -144,7 +144,7 @@ public sealed partial class Config
     public static readonly string[] KnownKeys =
     [
         "login_hint", "tenant", "msal_cache", "state_file", "log_file", "after_run", "daily_at", "changes_file", "git",
-        "review", "chart", "contacts", "people_first", "schedule",
+        "review", "chart", "contacts", "people_first", "schedule", Settling.SettingName,
     ];
 
     /// <summary>load(path): the given path, else ORG_DIRECTORY_CONFIG, else the default. Throws FileNotFoundException if
@@ -163,6 +163,7 @@ public sealed partial class Config
             if (text.StartsWith('﻿'))
                 throw new PyValueError("Invalid statement (at line 1, column 1)");   // tomllib refuses a byte order mark
             var read = BaseSettings.Read(text, full, env, KnownKeys);
+            Settling.Configure(read.Raw, full);   // settle_minutes (1.5.0): the window after a wake or logon
             raw = read.Raw;
             env = read.Env;   // from here on, paths expand with the base's [paths] first
         }
