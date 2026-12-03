@@ -20,15 +20,16 @@ public sealed class FakeWakes(DateTime? wakeUtc) : IWakeSource
     public DateTime? LogonUtc() => null;
 }
 
-/// <summary>Graph that needs a sign-in for its first few reads, as Microsoft's single sign-on just after a wake.</summary>
-internal sealed class NotReadyGraph(IGraph inner, int failures) : IGraph
+/// <summary>Graph that needs a sign-in for its first few reads, as Microsoft's single sign-on just after a wake (or
+/// fails them with the error given: Graph throttling, say).</summary>
+internal sealed class NotReadyGraph(IGraph inner, int failures, Func<string, Exception>? error = null) : IGraph
 {
     public int Reads { get; private set; }
 
     public IEnumerable<JsonNode?> Pages(string url, IReadOnlyList<string> scopes)
     {
         if (++Reads <= failures)
-            throw new M365Graph.SignInNeededException("No cached sign-in. At a console, run: org-directory sign-in");
+            throw error?.Invoke(url) ?? new M365Graph.SignInNeededException("No cached sign-in. At a console, run: org-directory sign-in");
         return inner.Pages(url, scopes);
     }
 
@@ -92,6 +93,20 @@ public sealed class SettleTests : IDisposable
         Assert.Empty(notes);
         Assert.Contains("settle: held, not notified: sync failed 40 s after waking", Log, StringComparison.Ordinal);
         Assert.Contains("settle: sync worked on try 3", Log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Graph_throttling_just_after_waking_is_held_and_the_retry_works()
+    {
+        // 1.5.2: every tool runs at once on a wake and Graph throttles the burst (3 Dec 2026).
+        var graph = new NotReadyGraph(new FakeGraph(Org()), failures: 2, url => new M365Graph.GraphRequestException(
+            System.Net.HttpStatusCode.TooManyRequests, "GET", url, "{\"error\":{\"code\":\"ApplicationThrottled\"}}"));
+        Assert.Equal(0, Sync(graph, Wake));
+        Assert.Equal(3, graph.Reads);
+        Assert.Empty(notes);
+        Assert.Contains("settle: held, not notified: sync failed 40 s after waking (throttled: GraphRequestException: Graph 429", Log, StringComparison.Ordinal);
+        Assert.Contains("settle: sync worked on try 3", Log, StringComparison.Ordinal);
+        Assert.DoesNotContain("sync failed:", Log, StringComparison.Ordinal);
     }
 
     [Fact]
