@@ -163,10 +163,13 @@ public sealed class BehaviourTests : IDisposable
     {
         public List<(string Exe, IReadOnlyList<string> Args, string? Dir, TaskSchedule? Schedule)> Enabled { get; } = [];
         public string Name => Autostart.TaskName;
+        public TaskChangeException? Refuse { get; set; }   // what Task Scheduler says to a change, when it refuses one
         public string Enable(string exe, IReadOnlyList<string> args, string? workingDir) => Enable(exe, args, workingDir, TaskSchedule.Watcher);
 
         public string Enable(string exe, IReadOnlyList<string> args, string? workingDir, TaskSchedule schedule)
         {
+            if (Refuse is not null)
+                throw Refuse;
             Enabled.Add((exe, args, workingDir, schedule));
             return exe + " " + string.Join(' ', args);
         }
@@ -201,6 +204,22 @@ public sealed class BehaviourTests : IDisposable
         output.GetStringBuilder().Clear();
         Cli.Run(["autostart", "status"], new CliHost { Out = output, Tasks = _ => task });
         Assert.Contains("  next run     tomorrow", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void a_refused_autostart_on_is_one_line_and_exit_1()
+    {
+        var task = new FakeTask { Refuse = new TaskChangeException("Task Scheduler refused the change: access is denied", retry: true) };
+        File.WriteAllText(dir.File(Autostart.BackgroundExe), "");
+        dir.Write("config.toml", Settings);
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.Equal(1, Cli.Run(["--config", dir.File("config.toml"), "autostart", "on"],
+            new CliHost { Out = output, Err = error, Tasks = _ => task, ProgramDir = dir.Path }));
+        Assert.Equal("", output.ToString());
+        Assert.Equal("Task Scheduler refused the change: access is denied. Run `autostart on` again in a minute." + Environment.NewLine,
+            error.ToString());
+        Assert.Empty(task.Enabled);
     }
 
     [Fact]

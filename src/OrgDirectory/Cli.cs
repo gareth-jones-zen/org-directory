@@ -277,6 +277,11 @@ public static class Cli
             }
             return 0;
         }
+        catch (TaskChangeException error)
+        {
+            // Task Scheduler refused the change (busy, another copy's task): one line, with when to try again.
+            return TaskChangeException.Report(error, host.Err, $"autostart {args.Positional ?? "status"}");
+        }
         catch (Exception error) when (error is InvalidOperationException or FileNotFoundException or PyValueError or Win32Exception or ArgumentException)
         {
             Print(host.Err, error.Message);
