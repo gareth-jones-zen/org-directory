@@ -19,8 +19,11 @@ public sealed class Report
     public string? PeopleFirstFailed { get; set; }
     public bool? PeopleFirstStale { get; set; }
 
-    /// <summary>The contact sheets written; null when there's no [contacts].</summary>
+    /// <summary>The contact sheets written; null when there's no [contacts], or they were skipped.</summary>
     public List<string>? Contacts { get; set; }
+
+    /// <summary>Why the contact sheets weren't written (ContactSettings.Skipped), or null.</summary>
+    public string? ContactsSkipped { get; set; }
 
     public JsonArray ChangesJson() =>
         new(Changes.Select(c => (JsonNode)new JsonObject { ["chart"] = c.Chart, ["text"] = c.Text }).ToArray());
@@ -42,6 +45,8 @@ public sealed class Report
             json["people_first_stale"] = stale;
         if (Contacts is not null)
             json["contacts"] = Strings(Contacts);
+        if (ContactsSkipped is not null)
+            json["contacts_skipped"] = ContactsSkipped;
         return json;
     }
 
@@ -58,6 +63,8 @@ public sealed class Report
             text += $", {Failed.Count} failed";
         if (Contacts is not null)
             text += $"; contact sheets {(Contacts.Count > 0 ? "written" : "unchanged")}";
+        if (ContactsSkipped is not null)
+            text += $"; contact sheets skipped: {ContactsSkipped}";
         if (!string.IsNullOrEmpty(PeopleFirstFailed))
             text += $"; People First failed ({Py.Head(PeopleFirstFailed, 120)})";
         return text;
@@ -240,7 +247,13 @@ public static class Sync
         if (report.Changes.Count > 0 && config.ChangesFile is not null)
             report.Written.Add(config.ChangesFile);
         var kept = state["people_first"]?.DeepClone();
-        if (config.Contacts is not null)
+        if (config.Contacts is { Skipped: { } skipped })
+        {
+            // Nothing read for them (People First included) and nothing written: one line, the charts carry on.
+            log($"contact sheets skipped: {skipped}");
+            report.ContactsSkipped = skipped;
+        }
+        else if (config.Contacts is not null)
         {
             var (numbers, line, keep) = Numbers(config, state, report, log, readPeopleFirst, now, settle);
             kept = keep?.DeepClone();

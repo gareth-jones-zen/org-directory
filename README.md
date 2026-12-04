@@ -100,6 +100,8 @@ Each sync writes three files to `folder`, so there are three ways to reach them:
 
 Each file says when the directory, and People First if used, were last read. **The sheets are never passed to the after-run hook,** so a hook that commits what's written can't commit them.
 
+**Where they can't go, they're skipped, not failed.** If `folder` names a variable that isn't set on the machine (`%OneDriveCommercial%` before OneDrive for work is signed in), or lies inside a git repo or an assistant's folder (one with `config/right-hand.toml`), the sync writes the charts and skips the sheets: nothing is read for them (People First included) and nothing written. It's one line, in the sync's log and summary (`contact sheets skipped: ...`, and `contacts_skipped` in `--json`) and from `autostart status` (`Contact sheets skipped: ...`); the settings still load. Without this, an unset variable is left as text and the relative path lands beside the settings file, inside the folder. Once the variable is set (or the folder moved), the next sync writes them.
+
 **The directory rarely has mobile numbers.** At one organisation, 2 people in 160 had one. Desk numbers are usually there, but they may ring through Teams.
 
 ### Adding numbers from People First

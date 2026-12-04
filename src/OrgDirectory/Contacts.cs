@@ -11,8 +11,11 @@ public sealed record ContactGroup(string Name, string Root = "", int Depth = 0, 
     public IReadOnlyList<string> PeopleList => People ?? [];
 }
 
-/// <summary>[contacts]: where the sheets go (never a repo: they hold personal numbers), and the groups on them.</summary>
-public sealed record ContactSettings(string Folder, IReadOnlyList<ContactGroup> Groups);
+/// <summary>[contacts]: where the sheets go (never a repo: they hold personal numbers), and the groups on them.
+/// Skipped, when it isn't null, says why the sheets aren't written: the folder names a variable that isn't set on this
+/// machine (OneDrive for work not signed in), or it lies inside a git repo or an assistant's folder. Never a settings
+/// failure: the charts carry on, and a sync and `autostart status` say it in one line.</summary>
+public sealed record ContactSettings(string Folder, IReadOnlyList<ContactGroup> Groups, string? Skipped = null);
 
 /// <summary>One person on a sheet, with their numbers.</summary>
 public sealed record ContactRow(Person Person, string Manager, string Mobile, string WorkMobile, string Home, string WorkPhone);

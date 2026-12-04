@@ -288,7 +288,42 @@ public sealed partial class Config
         }
         if (groups.Count == 0)
             throw new PyValueError($"[contacts] in {path} has no [[contacts.group]].");
-        return new ContactSettings(PathSetting(Str(raw["folder"], "folder"), folder, env), groups);
+        var setting = Str(raw["folder"], "folder");
+        var resolved = PathSetting(setting, folder, env);
+        return new ContactSettings(resolved, groups, ContactsSkipped(setting, resolved, env));
+    }
+
+    [GeneratedRegex(@"%([A-Za-z_][A-Za-z0-9_()]*)%", RegexOptions.CultureInvariant)]
+    private static partial Regex WindowsVariable();
+
+    /// <summary>Why the contact sheets can't be written to this folder, or null. They hold personal numbers, so they
+    /// must never land in a git repo or an assistant's folder (which may be one, and syncs): an unset variable is left
+    /// as text and the path then resolves against the settings file's folder, so "%OneDriveCommercial%/Emergency
+    /// contacts" on a machine without OneDrive for work would put them in config/. Refused rather than failed, so the
+    /// charts carry on.</summary>
+    internal static string? ContactsSkipped(string value, string resolved, Func<string, string?> env)
+    {
+        var expanded = PyPath.ExpandVars(PyPath.ExpandUser(value, env), env);
+        var unset = WindowsVariable().Matches(expanded).Select(m => m.Groups[1].Value)
+            .Where(name => string.IsNullOrEmpty(env(name))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (unset.Count > 0)
+            return $"[contacts] folder names {string.Join(", ", unset.Select(n => $"%{n}%"))}, which isn't set on this machine"
+                   + (unset.Any(n => n.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase)) ? " (OneDrive for work not signed in?)" : "")
+                   + "; the sheets are written once it is";
+        try
+        {
+            for (var dir = new DirectoryInfo(resolved); dir is not null; dir = dir.Parent)
+            {
+                if (Directory.Exists(System.IO.Path.Combine(dir.FullName, ".git")) || File.Exists(System.IO.Path.Combine(dir.FullName, ".git")))
+                    return $"[contacts] folder {resolved} is inside a git repo ({dir.FullName}): the sheets hold personal numbers, so they're never written there";
+                if (File.Exists(System.IO.Path.Combine(dir.FullName, "config", "right-hand.toml")))
+                    return $"[contacts] folder {resolved} is inside an assistant's folder ({dir.FullName}): the sheets hold personal numbers, so they're never written there";
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException)
+        {
+        }
+        return null;
     }
 
     private static PeopleFirstSettings PeopleFirstSection(object? value, Config config, string local, Func<string, string?> env)

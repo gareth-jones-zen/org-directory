@@ -136,6 +136,78 @@ public sealed class ContactsTests : IDisposable
         Assert.Contains("personal numbers are missing", Read("contacts.html"), StringComparison.Ordinal);
     }
 
+    private Config LoadWithFolder(string folder, Func<string, string?> env)
+    {
+        dir.Write("config.toml", Settings.Replace("folder = \"private\"", $"folder = '{folder}'", StringComparison.Ordinal));
+        return Config.Load(dir.File("config.toml"), env);
+    }
+
+    private static Func<string, string?> EnvWithout(params string[] names) =>
+        name => names.Contains(name, StringComparer.OrdinalIgnoreCase) ? null : Environment.GetEnvironmentVariable(name);
+
+    [Fact]
+    public void a_folder_naming_an_unset_variable_skips_the_sheets_and_writes_nothing_beside_the_settings()
+    {
+        var config = LoadWithFolder("%OneDriveCommercial%/Emergency contacts", EnvWithout("OneDriveCommercial"));
+        Assert.NotNull(config.Contacts!.Skipped);
+        Assert.Contains("%OneDriveCommercial%", config.Contacts.Skipped, StringComparison.Ordinal);
+        Assert.Contains("OneDrive for work not signed in", config.Contacts.Skipped, StringComparison.Ordinal);
+        var (report, logs) = Sync(config, (_, _) => throw new InvalidOperationException("People First isn't read for skipped sheets"));
+        Assert.Null(report.Contacts);
+        Assert.Equal(config.Contacts.Skipped, report.ContactsSkipped);
+        Assert.Contains("contact sheets skipped: [contacts] folder names %OneDriveCommercial%", report.Summary(), StringComparison.Ordinal);
+        Assert.Contains(logs, l => l.StartsWith("contact sheets skipped:", StringComparison.Ordinal));
+        Assert.Equal(config.Contacts.Skipped, (string?)JsonNode.Parse(report.ToJson())!["contacts_skipped"]);
+        Assert.False(Directory.Exists(dir.File("%OneDriveCommercial%")));
+        Assert.Empty(Directory.GetFiles(dir.Path, "contacts.*", SearchOption.AllDirectories));
+        Assert.True(File.Exists(dir.File("org", "tech.md")));   // the charts carry on
+    }
+
+    [Fact]
+    public void a_set_variable_is_used()
+    {
+        var target = dir.File("od");
+        var config = LoadWithFolder("%RH_TEST_OD%/Emergency contacts", name => name == "RH_TEST_OD" ? target : Environment.GetEnvironmentVariable(name));
+        Assert.Null(config.Contacts!.Skipped);
+        var (report, _) = Sync(config);
+        Assert.Equal(3, report.Contacts!.Count);
+        Assert.True(File.Exists(Path.Combine(target, "Emergency contacts", "contacts.html")));
+    }
+
+    [Fact]
+    public void a_folder_inside_a_git_repo_or_an_assistants_folder_is_skipped()
+    {
+        Directory.CreateDirectory(dir.File("repo", ".git"));
+        var inRepo = LoadWithFolder(dir.File("repo", "contacts"), Environment.GetEnvironmentVariable);
+        Assert.Contains("inside a git repo", inRepo.Contacts!.Skipped, StringComparison.Ordinal);
+        Directory.CreateDirectory(dir.File("assistant", "config"));
+        File.WriteAllText(dir.File("assistant", "config", "right-hand.toml"), "");
+        var inFolder = LoadWithFolder(dir.File("assistant", "config", "sheets"), Environment.GetEnvironmentVariable);
+        Assert.Contains("inside an assistant's folder", inFolder.Contacts!.Skipped, StringComparison.Ordinal);
+        Sync(inFolder);
+        Assert.False(Directory.Exists(dir.File("assistant", "config", "sheets")));
+    }
+
+    [Fact]
+    public void autostart_status_says_the_sheets_are_skipped()
+    {
+        LoadWithFolder("%OneDriveCommercial%/Emergency contacts", EnvWithout("OneDriveCommercial"));
+        var output = new StringWriter();
+        Assert.Equal(0, Cli.Run(["--config", dir.File("config.toml"), "autostart", "status"],
+            new CliHost { Out = output, Tasks = _ => new NoTask(), Env = EnvWithout("OneDriveCommercial") }));
+        Assert.Contains("Autostart is off.", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Contact sheets skipped: [contacts] folder names %OneDriveCommercial%", output.ToString(), StringComparison.Ordinal);
+    }
+
+    private sealed class NoTask : WinBackground.ITask
+    {
+        public string Name => Autostart.TaskName;
+        public string Enable(string exe, IReadOnlyList<string> args, string? workingDir) => "";
+        public bool Disable() => false;
+        public bool Stop() => false;
+        public IReadOnlyDictionary<string, string>? Status() => null;
+    }
+
     [Fact]
     public void switching_people_first_off_drops_its_numbers()
     {

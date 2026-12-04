@@ -259,6 +259,10 @@ public static class Cli
             else
             {
                 var info = task.Status();
+                // The settings, when they load (status needs none): the schedule's drift, and contact sheets skipped.
+                OrgDirectory.Config? settings = null;
+                try { settings = OrgDirectory.Config.Load(args.Config, host.Env); }
+                catch (Exception error) when (error is FileNotFoundException or PyValueError or IOException) { }
                 if (info is null)
                     Print(host.Out, "Autostart is off.");
                 else
@@ -266,14 +270,12 @@ public static class Cli
                     Print(host.Out, $"Autostart is on ('{Autostart.TaskName}').");
                     foreach (var key in new[] { "state", "last_run", "last_result", "next_run", "command" })
                         Print(host.Out, $"  {key.Replace('_', ' '),-12} {info.GetValueOrDefault(key, "")}");
-                    // Whether the task still matches [schedule] (only when the settings load; status needs none).
-                    OrgDirectory.Config? settings = null;
-                    try { settings = OrgDirectory.Config.Load(args.Config, host.Env); }
-                    catch (Exception error) when (error is FileNotFoundException or PyValueError or IOException) { }
                     if (settings is not null
                         && ScheduleDrift.Advice(ScheduleDrift.Check(info, settings.Schedule.Fingerprint(TaskKind.Job)), "org-directory") is { } advice)
                         Print(host.Out, $"  {advice}");
                 }
+                if (settings?.Contacts?.Skipped is { } skipped)
+                    Print(host.Out, $"Contact sheets skipped: {skipped}");
             }
             return 0;
         }
