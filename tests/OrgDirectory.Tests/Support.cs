@@ -47,8 +47,7 @@ public static class Users
 /// <summary>A folder in the temp directory, deleted afterwards.</summary>
 public sealed class TempFolder : IDisposable
 {
-    public string Path { get; } = PyCompat.PyPath.Resolve(
-        Directory.CreateTempSubdirectory("org-directory-tests-").FullName);
+    public string Path { get; } = PyCompat.PyPath.Resolve(TestTemp.NewFolder("tests"));
 
     public string File(params string[] parts) => System.IO.Path.Combine([Path, .. parts]);
 
@@ -56,14 +55,5 @@ public sealed class TempFolder : IDisposable
 
     public void Write(string name, string text) => System.IO.File.WriteAllText(File(name), text);
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(Path, true);
-        }
-        catch (IOException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(Path);
 }

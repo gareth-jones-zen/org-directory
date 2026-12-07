@@ -14,11 +14,11 @@ namespace OrgDirectory.Tests;
 public sealed class GitReviewTests : IDisposable
 {
     private static readonly DateTime Now = new(2026, 11, 17, 9, 30, 5);
-    private readonly string root = Directory.CreateTempSubdirectory("od-git-").FullName;
+    private readonly string root = TestTemp.NewFolder("git");
     private readonly List<string> log = [];
     private readonly List<(string Title, IReadOnlyList<string> Lines)> notes = [];
 
-    public void Dispose() => GitRepo.Delete(root);
+    public void Dispose() => TestTemp.Delete(root);   // clears git's read-only objects first
 
     private static JsonArray Golden() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Golden", "hooks.json")))!.AsArray();
